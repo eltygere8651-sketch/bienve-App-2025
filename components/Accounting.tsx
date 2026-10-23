@@ -7,7 +7,7 @@ import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, 
     PieChart, Pie, Cell 
 } from 'recharts';
-import { TrendingUp, PieChart as PieIcon, Wallet, BarChart3, Coins, ArrowRight, AlertTriangle, Info, Lock, ShieldCheck, Scale, Database, Plane, Palmtree, Edit2, Plus, Save, X, Umbrella, Car, Home, Laptop, Gift, Heart, Target, Trash2, ArrowLeft, Landmark, Calendar, Cloud, Loader2, CreditCard, Banknote, Edit3, ArrowDownRight, ArrowUpRight, RefreshCw, Sparkles, History, CheckSquare, Square, LogOut, FileDown, Share2, ArrowDownCircle, ArrowUpCircle, Calculator, TrendingDown, Clock } from 'lucide-react';
+import { TrendingUp, PieChart as PieIcon, Wallet, BarChart3, Coins, ArrowRight, AlertTriangle, Info, Lock, ShieldCheck, Scale, Database, Plane, Palmtree, Edit2, Plus, Save, X, Umbrella, Car, Home, Laptop, Gift, Heart, Target, Trash2, ArrowLeft, Landmark, Calendar, Cloud, Loader2, CreditCard, Banknote, Edit3, ArrowDownRight, ArrowUpRight, RefreshCw, Sparkles, History, CheckSquare, Square, LogOut, FileDown, Share2, ArrowDownCircle, ArrowUpCircle, Calculator, TrendingDown, Clock, ArrowRightLeft } from 'lucide-react';
 import { subscribeToCollection, addDocument, updateDocument, deleteDocument, setDocument } from '../services/firebaseService';
 import { TABLE_NAMES } from '../constants';
 import { ReinvestmentRecord, PersonalFund } from '../types';
@@ -1401,6 +1401,12 @@ const Accounting: React.FC = () => {
     });
     const [isEditingTreasury, setIsEditingTreasury] = useState(false);
     
+    // Transfer between Bank and Cash State
+    const [showTransferModal, setShowTransferModal] = useState(false);
+    const [transferDirection, setTransferDirection] = useState<'bank_to_cash' | 'cash_to_bank'>('bank_to_cash');
+    const [transferAmount, setTransferAmount] = useState<string>('');
+    const [isTransferring, setIsTransferring] = useState(false);
+    
     // Real-time subscription to Treasury
     useEffect(() => {
         const unsubscribe = subscribeToCollection(TABLE_NAMES.TREASURY, (data) => {
@@ -1424,6 +1430,59 @@ const Accounting: React.FC = () => {
             showToast('Tesorería actualizada correctamente.', 'success');
         } catch (e: any) {
             showToast('Error al actualizar tesorería: ' + e.message, 'error');
+        }
+    };
+
+    const handleExecuteTransfer = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        const amount = parseFloat(transferAmount);
+        if (isNaN(amount) || amount <= 0) {
+            showToast('Introduce un monto válido mayor a 0 €.', 'error');
+            return;
+        }
+
+        const currentBank = Number(treasurySettings.bankBalance) || 0;
+        const currentCash = Number(treasurySettings.cashBalance) || 0;
+        const isBankToCash = transferDirection === 'bank_to_cash';
+        const sourceAvailable = isBankToCash ? currentBank : currentCash;
+        const sourceLabel = isBankToCash ? (treasurySettings.bankName || 'Banco') : 'Efectivo';
+        const destLabel = isBankToCash ? 'Efectivo' : (treasurySettings.bankName || 'Banco');
+
+        if (amount > sourceAvailable) {
+            showToast(`El monto (${formatCurrency(amount)}) supera el disponible en ${sourceLabel} (${formatCurrency(sourceAvailable)}).`, 'error');
+            return;
+        }
+
+        setIsTransferring(true);
+        try {
+            let newBank: number;
+            let newCash: number;
+
+            if (isBankToCash) {
+                newBank = Math.max(0, currentBank - amount);
+                newCash = currentCash + amount;
+            } else {
+                newCash = Math.max(0, currentCash - amount);
+                newBank = currentBank + amount;
+            }
+            
+            const updated = {
+                ...treasurySettings,
+                bankBalance: newBank,
+                cashBalance: newCash
+            };
+
+            await setDocument(TABLE_NAMES.TREASURY, 'main', updated);
+            setTreasurySettings(updated);
+
+            showToast(`¡Traspaso exitoso! Se movieron ${formatCurrency(amount)} de ${sourceLabel} a ${destLabel}.`, 'success');
+            setShowTransferModal(false);
+            setTransferAmount('');
+        } catch (err: any) {
+            console.error('Error al transferir fondos:', err);
+            showToast('Error al realizar el traspaso: ' + (err.message || 'Error desconocido'), 'error');
+        } finally {
+            setIsTransferring(false);
         }
     };
 
@@ -1633,12 +1692,232 @@ const Accounting: React.FC = () => {
     const totalCollected = stats.periodRecoveredCapital + stats.periodInterestEarned;
 
     return (
-        <div className="space-y-8 animate-fade-in pb-10">
+        <div className="space-y-8 animate-fade-in pb-10 w-full min-w-0">
             <OverdueBreakdownModal 
                 isOpen={showOverdueBreakdown}
                 onClose={() => setShowOverdueBreakdown(false)}
                 loans={loans}
             />
+
+            {/* Modal de Traspaso de Fondos Bidireccional: Banco ⇄ Efectivo */}
+            {showTransferModal && (() => {
+                const isBankToCash = transferDirection === 'bank_to_cash';
+                const sourceLabel = isBankToCash ? (treasurySettings.bankName || 'Banco') : 'Efectivo';
+                const destLabel = isBankToCash ? 'Efectivo' : (treasurySettings.bankName || 'Banco');
+                const sourceBalance = isBankToCash ? (Number(treasurySettings.bankBalance) || 0) : (Number(treasurySettings.cashBalance) || 0);
+                const destBalance = isBankToCash ? (Number(treasurySettings.cashBalance) || 0) : (Number(treasurySettings.bankBalance) || 0);
+                const parsedAmount = parseFloat(transferAmount) || 0;
+
+                return (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+                        <div className="bg-slate-800 border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+                            {/* Header fijo */}
+                            <div className="p-4 sm:p-5 border-b border-slate-700/80 flex items-center justify-between gap-3 bg-slate-800/90 shrink-0">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className="p-2.5 bg-indigo-600/20 text-indigo-400 rounded-xl border border-indigo-500/30 shrink-0">
+                                        <ArrowRightLeft size={20} />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h3 className="text-base sm:text-lg font-bold text-white truncate">Traspaso de Fondos</h3>
+                                        <p className="text-xs text-slate-400 truncate">
+                                            {isBankToCash ? `Resta de ${sourceLabel} y suma a ${destLabel}` : `Resta de ${sourceLabel} y suma a ${destLabel}`}
+                                        </p>
+                                    </div>
+                                </div>
+                                <button 
+                                    onClick={() => setShowTransferModal(false)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700 transition-colors shrink-0"
+                                    title="Cerrar ventana"
+                                >
+                                    <X size={20} />
+                                </button>
+                            </div>
+
+                            {/* Contenido con scroll interno para PC y móviles */}
+                            <form onSubmit={handleExecuteTransfer} className="flex flex-col flex-1 min-h-0">
+                                <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
+                                    {/* Selector de Dirección (Bidireccional) */}
+                                    <div className="bg-slate-900/90 p-1.5 rounded-xl border border-slate-700/80 flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTransferDirection('bank_to_cash');
+                                                setTransferAmount('');
+                                            }}
+                                            className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                                                transferDirection === 'bank_to_cash'
+                                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                                                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                                            }`}
+                                        >
+                                            <CreditCard size={14} className={transferDirection === 'bank_to_cash' ? 'text-white' : 'text-blue-400'} />
+                                            <span className="truncate">Banco → Efectivo</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTransferDirection(prev => prev === 'bank_to_cash' ? 'cash_to_bank' : 'bank_to_cash');
+                                                setTransferAmount('');
+                                            }}
+                                            title="Invertir dirección del traspaso"
+                                            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors shrink-0 active:scale-95"
+                                        >
+                                            <ArrowRightLeft size={14} />
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTransferDirection('cash_to_bank');
+                                                setTransferAmount('');
+                                            }}
+                                            className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                                                transferDirection === 'cash_to_bank'
+                                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                                                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                                            }`}
+                                        >
+                                            <Banknote size={14} className={transferDirection === 'cash_to_bank' ? 'text-white' : 'text-emerald-400'} />
+                                            <span className="truncate">Efectivo → Banco</span>
+                                        </button>
+                                    </div>
+
+                                    {/* Indicadores visuales de Origen y Destino */}
+                                    <div className="grid grid-cols-2 gap-3 bg-slate-900/60 p-3.5 rounded-xl border border-slate-700">
+                                        <div className="border-r border-slate-700/60 pr-2 min-w-0">
+                                            <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold mb-1 truncate">
+                                                {isBankToCash ? <CreditCard size={13} className="text-blue-400 shrink-0" /> : <Banknote size={13} className="text-emerald-400 shrink-0" />}
+                                                <span className="truncate">Origen: {sourceLabel}</span>
+                                            </div>
+                                            <p className="text-lg sm:text-xl font-bold font-mono text-white truncate">{formatCurrency(sourceBalance)}</p>
+                                            <span className="text-[10px] text-red-400 font-semibold flex items-center gap-1 mt-0.5">
+                                                <ArrowDownRight size={10} className="shrink-0" /> Se restará el monto
+                                            </span>
+                                        </div>
+                                        <div className="pl-2 min-w-0">
+                                            <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold mb-1 truncate">
+                                                {isBankToCash ? <Banknote size={13} className="text-emerald-400 shrink-0" /> : <CreditCard size={13} className="text-blue-400 shrink-0" />}
+                                                <span className="truncate">Destino: {destLabel}</span>
+                                            </div>
+                                            <p className="text-lg sm:text-xl font-bold font-mono text-white truncate">{formatCurrency(destBalance)}</p>
+                                            <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1 mt-0.5">
+                                                <ArrowUpRight size={10} className="shrink-0" /> Se sumará el monto
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {/* Entrada de Monto */}
+                                    <div>
+                                        <div className="flex justify-between items-center mb-1.5">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                                                Monto a Traspasar (€)
+                                            </label>
+                                            <span className="text-xs text-slate-400">
+                                                Disponible: <strong className="text-white font-mono">{formatCurrency(sourceBalance)}</strong>
+                                            </span>
+                                        </div>
+                                        <div className="relative">
+                                            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">€</span>
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0.01"
+                                                max={sourceBalance}
+                                                value={transferAmount}
+                                                onChange={(e) => setTransferAmount(e.target.value)}
+                                                placeholder="0.00"
+                                                autoFocus
+                                                required
+                                                className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-600 rounded-xl text-white font-mono font-bold text-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                            />
+                                        </div>
+                                        {parsedAmount > sourceBalance && (
+                                            <p className="text-xs text-red-400 mt-1.5 font-semibold">
+                                                El monto excede el saldo disponible en {sourceLabel} ({formatCurrency(sourceBalance)}).
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {/* Botones de selección rápida ajustados al origen */}
+                                    <div className="flex flex-wrap gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setTransferAmount(sourceBalance.toString())}
+                                            disabled={sourceBalance <= 0}
+                                            className="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-xs font-bold transition-colors disabled:opacity-40"
+                                        >
+                                            Todo ({formatCurrency(sourceBalance)})
+                                        </button>
+                                        {sourceBalance > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setTransferAmount((sourceBalance / 2).toFixed(2))}
+                                                className="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-semibold transition-colors"
+                                            >
+                                                50% ({formatCurrency(sourceBalance / 2)})
+                                            </button>
+                                        )}
+                                        {[50, 100, 200, 500, 1000].map(val => val <= sourceBalance && (
+                                            <button
+                                                key={val}
+                                                type="button"
+                                                onClick={() => setTransferAmount(val.toString())}
+                                                className="px-2.5 py-1.5 bg-slate-700/60 hover:bg-slate-600 text-slate-300 rounded-lg text-xs font-semibold transition-colors"
+                                            >
+                                                +{val} €
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    {/* Vista previa en tiempo real */}
+                                    {parsedAmount > 0 && (
+                                        <div className="bg-slate-900/80 p-3.5 rounded-xl border border-indigo-500/20 space-y-2 text-xs">
+                                            <div className="flex justify-between items-center text-slate-400">
+                                                <span>Nuevo Saldo en {sourceLabel} (Resta):</span>
+                                                <span className="font-mono font-bold text-white">
+                                                    {formatCurrency(Math.max(0, sourceBalance - parsedAmount))}
+                                                </span>
+                                            </div>
+                                            <div className="flex justify-between items-center text-slate-400">
+                                                <span>Nuevo Saldo en {destLabel} (Suma):</span>
+                                                <span className="font-mono font-bold text-emerald-400">
+                                                    {formatCurrency(destBalance + parsedAmount)}
+                                                </span>
+                                            </div>
+                                            <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-[11px] text-slate-500">
+                                                <span>Liquidez Total (Flujo de Caja):</span>
+                                                <span className="font-mono font-semibold text-slate-300">
+                                                    {formatCurrency(treasurySettings.bankBalance + treasurySettings.cashBalance)} (Invariable)
+                                                </span>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Footer de acciones fijo al fondo del modal */}
+                                <div className="p-4 sm:px-6 py-3.5 border-t border-slate-700/80 bg-slate-800/95 flex justify-end gap-3 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowTransferModal(false)}
+                                        className="px-4 py-2.5 text-xs font-bold text-slate-400 hover:text-white transition-colors"
+                                    >
+                                        Cancelar
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={isTransferring || !parsedAmount || parsedAmount <= 0 || parsedAmount > sourceBalance}
+                                        className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-indigo-600/30 flex items-center gap-2"
+                                    >
+                                        {isTransferring ? <Loader2 size={14} className="animate-spin" /> : <ArrowRightLeft size={14} />}
+                                        <span>Confirmar Traspaso a {destLabel}</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                );
+            })()}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-3xl font-heading font-bold text-white flex items-center gap-3">
@@ -1664,72 +1943,79 @@ const Accounting: React.FC = () => {
                 </div>
             </div>
 
-            {/* Navigation Tabs - Optimized Grid for Mobile */}
-            <div className="grid grid-cols-2 md:flex md:flex-wrap gap-2 mb-6">
+            {/* Navigation Tabs */}
+            <div className="flex flex-wrap gap-2 mb-4">
                 <button
                     onClick={() => setActiveTab('global')}
-                    className={`flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'global' ? 'bg-primary-500/20 text-primary-400 border-primary-500/30 shadow-lg shadow-primary-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'global' ? 'bg-primary-500/20 text-primary-400 border-primary-500/30 shadow-lg shadow-primary-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <BarChart3 size={18} /> 
+                    <BarChart3 size={16} /> 
                     <span>Global</span>
                 </button>
                 <button
                     onClick={() => setActiveTab('profits')}
-                    className={`flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'profits' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-lg shadow-emerald-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'profits' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-lg shadow-emerald-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <Coins size={18} /> 
+                    <Coins size={16} /> 
                     <span>Ganancias</span>
                 </button>
                 <button
                     onClick={() => setActiveTab('payments')}
-                    className={`flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'payments' ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 shadow-lg shadow-rose-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'payments' ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 shadow-lg shadow-rose-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <CreditCard size={18} /> 
+                    <CreditCard size={16} /> 
                     <span>Pagos</span>
                 </button>
                 <button
                     onClick={() => setActiveTab('reinvestments')}
-                    className={`flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'reinvestments' ? 'bg-blue-500/20 text-blue-400 border-blue-500/30 shadow-lg shadow-blue-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'reinvestments' ? 'bg-blue-500/20 text-blue-400 border-blue-500/30 shadow-lg shadow-blue-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <RefreshCw size={18} /> 
+                    <RefreshCw size={16} /> 
                     <span>Reinversiones</span>
                 </button>
                 <button
                     onClick={() => setActiveTab('personal')}
-                    className={`col-span-2 md:col-span-1 md:w-auto flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'personal' ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30 shadow-lg shadow-cyan-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'personal' ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30 shadow-lg shadow-cyan-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <Umbrella size={18} /> 
+                    <Umbrella size={16} /> 
                     <span>Finanzas Personales</span>
                 </button>
                 <button
                     onClick={() => setActiveTab('forecaster')}
-                    className={`col-span-2 md:col-span-1 md:w-auto flex items-center justify-center md:justify-start gap-2 px-3 py-3 rounded-xl text-sm font-bold transition-all border ${activeTab === 'forecaster' ? 'bg-purple-500/20 text-purple-400 border-purple-500/30 shadow-lg shadow-purple-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border ${activeTab === 'forecaster' ? 'bg-purple-500/20 text-purple-400 border-purple-500/30 shadow-lg shadow-purple-900/20' : 'bg-slate-800/50 text-slate-400 border-slate-700/50 hover:bg-slate-800 hover:text-slate-200'}`}
                 >
-                    <Target size={18} /> 
+                    <Target size={16} /> 
                     <span>Proyección</span>
                 </button>
-                {activeTab === 'global' && (
-                    <div className="flex flex-col sm:flex-row gap-3 animate-fade-in w-full md:w-auto">
-                        {uniqueRoutes.length > 0 && (
+            </div>
+
+            {/* Global View Filters Toolbar */}
+            {activeTab === 'global' && (
+                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-6 bg-slate-800/40 p-2.5 rounded-xl border border-slate-700/50 animate-fade-in">
+                    <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider pl-1">Ruta:</span>
+                        {uniqueRoutes.length > 0 ? (
                             <select
                                 value={selectedRoute}
                                 onChange={(e) => setSelectedRoute(e.target.value)}
-                                className="bg-slate-800 p-2 rounded-lg border border-slate-700 text-xs font-bold text-slate-300 outline-none focus:border-primary-500"
+                                className="bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-bold text-slate-300 outline-none focus:border-primary-500"
                             >
                                 <option value="all">Todas las Rutas</option>
                                 {uniqueRoutes.map(route => (
                                     <option key={route} value={route}>{route}</option>
                                 ))}
                             </select>
+                        ) : (
+                            <span className="text-xs text-slate-500">Todas las Rutas</span>
                         )}
-                        <div className="flex bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto">
-                            <button onClick={() => setTimeRange('month')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'month' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Mes</button>
-                            <button onClick={() => setTimeRange('year')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'year' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Año</button>
-                            <button onClick={() => setTimeRange('all')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'all' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Total</button>
-                        </div>
                     </div>
-                )}
-            </div>
+                    <div className="flex bg-slate-900/80 p-1 rounded-lg border border-slate-700/80 w-full sm:w-auto">
+                        <button onClick={() => setTimeRange('month')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'month' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Mes</button>
+                        <button onClick={() => setTimeRange('year')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'year' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Año</button>
+                        <button onClick={() => setTimeRange('all')} className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-bold rounded-md transition-colors ${timeRange === 'all' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}>Total</button>
+                    </div>
+                </div>
+            )}
 
             {activeTab === 'personal' && (
                 <div className="max-w-6xl mx-auto space-y-8">
@@ -1824,22 +2110,34 @@ const Accounting: React.FC = () => {
 
                     {/* Treasury Breakdown */}
                     <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 shadow-lg">
-                        <div className="flex justify-between items-start mb-4">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
                             <h3 className="text-lg font-bold text-white flex items-center gap-2">
                                 <Wallet size={20} className="text-primary-400" />
                                 Tesorería y Flujo de Caja
                             </h3>
-                            <button 
-                                onClick={() => setIsEditingTreasury(!isEditingTreasury)}
-                                className="text-xs text-slate-400 hover:text-white flex items-center gap-1 bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors"
-                            >
-                                <Edit3 size={14} /> Configurar
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button 
+                                    onClick={() => {
+                                        setTransferAmount('');
+                                        setShowTransferModal(true);
+                                    }}
+                                    className="text-xs text-indigo-300 hover:text-white flex items-center gap-1.5 bg-indigo-600/30 hover:bg-indigo-600/40 px-3 py-1.5 rounded-lg border border-indigo-500/40 font-bold transition-all shadow-sm"
+                                    title="Traspaso de fondos entre Banco y Efectivo"
+                                >
+                                    <ArrowRightLeft size={14} /> Traspaso Banco ⇄ Efectivo
+                                </button>
+                                <button 
+                                    onClick={() => setIsEditingTreasury(!isEditingTreasury)}
+                                    className="text-xs text-slate-400 hover:text-white flex items-center gap-1 bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-600 transition-colors"
+                                >
+                                    <Edit3 size={14} /> Configurar
+                                </button>
+                            </div>
                         </div>
 
                         {isEditingTreasury && (
                             <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-600 mb-6 animate-fade-in-down">
-                                <h4 className="text-sm font-bold text-slate-300 mb-3 uppercase">Arqueo de Caja / Ajuste Manual</h4>
+                                <h4 className="text-sm font-bold text-slate-300 uppercase mb-3">Arqueo de Caja / Ajuste Manual</h4>
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 mb-1">Nombre Banco</label>
@@ -1870,22 +2168,61 @@ const Accounting: React.FC = () => {
                         )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-                            <div className="bg-slate-900/30 border border-slate-700 p-4 rounded-xl flex items-center gap-4">
-                                <div className="p-3 bg-slate-800 rounded-full text-slate-400">
-                                    <Banknote size={24} />
+                            {/* Tarjeta Disponible en Efectivo */}
+                            <div className="bg-slate-900/30 border border-slate-700 p-4 sm:p-5 rounded-xl flex flex-col justify-between">
+                                <div className="flex items-center gap-3 sm:gap-4 mb-3">
+                                    <div className="p-3 bg-slate-800 rounded-full text-emerald-400 shrink-0">
+                                        <Banknote size={24} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Disponible en Efectivo</p>
+                                        <p className="text-xl sm:text-2xl font-bold font-mono text-white tracking-tight">{formatCurrency(treasurySettings.cashBalance)}</p>
+                                    </div>
                                 </div>
-                                <div>
-                                    <p className="text-xs text-slate-400 uppercase font-bold">Disponible en Efectivo</p>
-                                    <p className="text-xl font-bold text-white">{formatCurrency(treasurySettings.cashBalance)}</p>
+                                <div className="pt-2.5 border-t border-slate-700/40 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-400">Efectivo en mano</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTransferDirection('cash_to_bank');
+                                            setTransferAmount('');
+                                            setShowTransferModal(true);
+                                        }}
+                                        disabled={treasurySettings.cashBalance <= 0}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 active:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                                        title="Mover dinero del Efectivo al Banco"
+                                    >
+                                        <ArrowRightLeft size={13} /> Mover a {treasurySettings.bankName || 'Banco'}
+                                    </button>
                                 </div>
                             </div>
-                            <div className="bg-slate-900/30 border border-slate-700 p-4 rounded-xl flex items-center gap-4">
-                                <div className="p-3 bg-slate-800 rounded-full text-slate-400">
-                                    <CreditCard size={24} />
+
+                            {/* Tarjeta Disponible en Banco */}
+                            <div className="bg-slate-900/30 border border-slate-700 p-4 sm:p-5 rounded-xl flex flex-col justify-between">
+                                <div className="flex items-center gap-3 sm:gap-4 mb-3">
+                                    <div className="p-3 bg-slate-800 rounded-full text-blue-400 shrink-0">
+                                        <CreditCard size={24} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Disponible en {treasurySettings.bankName || 'Banco'}</p>
+                                        <p className="text-xl sm:text-2xl font-bold font-mono text-white tracking-tight">{formatCurrency(treasurySettings.bankBalance)}</p>
+                                    </div>
                                 </div>
-                                <div>
-                                    <p className="text-xs text-slate-400 uppercase font-bold">Disponible en {treasurySettings.bankName || 'Banco'}</p>
-                                    <p className="text-xl font-bold text-white">{formatCurrency(treasurySettings.bankBalance)}</p>
+                                <div className="pt-2.5 border-t border-slate-700/40 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-400">Cuenta bancaria</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTransferDirection('bank_to_cash');
+                                            setTransferAmount('');
+                                            setShowTransferModal(true);
+                                        }}
+                                        disabled={treasurySettings.bankBalance <= 0}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 active:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 rounded-lg text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                                        title="Mover dinero del Banco al Efectivo"
+                                    >
+                                        <ArrowRightLeft size={13} /> Mover a Efectivo
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -1929,7 +2266,7 @@ const Accounting: React.FC = () => {
                                 </div>
                             </div>
                             <p className="text-[10px] text-slate-500 mt-3 text-center italic">
-                                * Estimación basada en el ratio histórico de tu cartera ({stats.capitalRatio.toFixed(2) * 100}% capital / {stats.profitRatio.toFixed(2) * 100}% interés).
+                                * Estimación basada en el ratio histórico de tu cartera ({(stats.capitalRatio * 100).toFixed(0)}% capital / {(stats.profitRatio * 100).toFixed(0)}% interés).
                             </p>
                         </div>
                     </div>

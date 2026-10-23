@@ -339,18 +339,18 @@ const App: React.FC = () => {
                 </div>
 
                  {/* Desktop Sidebar */}
-                 <aside className={`hidden md:flex transition-all duration-300 ease-in-out border-r bg-slate-900/40 backdrop-blur-xl flex-col ${isSidebarOpen ? 'w-72' : 'w-20'} border-white/5`}>
+                 <aside className={`hidden md:flex transition-all duration-300 ease-in-out border-r bg-slate-900/40 backdrop-blur-xl flex-col ${isSidebarOpen ? 'w-72' : 'w-20'} border-white/5 shrink-0`}>
                     <SidebarContent />
                 </aside>
                 
                 {/* Main Content Area */}
-                <main className="flex-1 flex flex-col h-full relative w-full">
+                <main className="flex-1 min-w-0 flex flex-col h-full relative">
                     {/* Background Ambient Glow */}
                     <div className="absolute top-0 left-0 w-full h-96 transition-colors rounded-full blur-[120px] -translate-y-1/2 pointer-events-none bg-primary-900/10"></div>
 
                     {/* Scrollable Container - FIX: Added pb-32 for extra mobile spacing */}
-                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-10 pt-20 md:pt-8 scroll-smooth pb-32 touch-pan-y">
-                        <div className="max-w-7xl mx-auto w-full h-full">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 pt-20 md:pt-8 scroll-smooth pb-32 touch-pan-y min-w-0">
+                        <div className="max-w-7xl mx-auto w-full h-full min-w-0">
                             {renderContent()}
                         </div>
                     </div>
