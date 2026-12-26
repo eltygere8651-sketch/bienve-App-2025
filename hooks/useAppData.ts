@@ -18,7 +18,7 @@ import {
 import { generateMasterBackupPDF } from '../services/pdfService';
 import { LOCAL_STORAGE_KEYS, TABLE_NAMES } from '../constants';
 import { Client, Loan, LoanRequest, RequestStatus, NewClientData, NewLoanData, ReinvestmentRecord, LoanStatus, PaymentRecord, PersonalFund, WithdrawalRecord } from '../types';
-import { calculateMonthlyInterest, calculateLoanParameters, DEFAULT_ANNUAL_INTEREST_RATE } from '../config';
+import { calculateMonthlyInterest, calculateLoanParameters, DEFAULT_ANNUAL_INTEREST_RATE, isPersonalFundLoan } from '../config';
 import { formatCurrency } from '../services/utils';
 
 import { useDataSubscriptions } from './useDataSubscriptions';
@@ -147,7 +147,7 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
         }
     }, [showToast]);
 
-    const handleApproveRequest = useCallback(async (request: LoanRequest, loanAmount: number, loanTerm: number, source: 'Banco' | 'Efectivo' = 'Banco') => {
+    const handleApproveRequest = useCallback(async (request: LoanRequest, loanAmount: number, loanTerm: number, source: 'Banco' | 'Efectivo' | 'Fondo Personal' = 'Banco') => {
         try {
             // 1. Create Client
             const newClient = await addDocument(TABLE_NAMES.CLIENTS, {
@@ -160,8 +160,9 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
             });
 
             // 2. Create Loan
-            // Calculate details using centralized logic
-            const { monthlyPayment, totalRepayment, monthlyRatePercentage } = calculateLoanParameters(loanAmount, loanTerm);
+            // Calculate details using centralized logic (0% automatic interest for Fondo Personal)
+            const annualRate = source === 'Fondo Personal' ? 0 : DEFAULT_ANNUAL_INTEREST_RATE;
+            const { monthlyPayment, totalRepayment, monthlyRatePercentage } = calculateLoanParameters(loanAmount, loanTerm, annualRate);
 
             await addDocument(TABLE_NAMES.LOANS, {
                 clientId: newClient.id,
@@ -169,7 +170,7 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
                 amount: loanAmount,
                 initialCapital: loanAmount,
                 remainingCapital: loanAmount,
-                interestRate: monthlyRatePercentage * 12, // Annual rate for storage
+                interestRate: source === 'Fondo Personal' ? 0 : monthlyRatePercentage * 12, // Annual rate for storage
                 term: loanTerm,
                 startDate: new Date().toISOString(),
                 status: LoanStatus.PENDING,
@@ -186,8 +187,10 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
             // 3. Update Request Status (or delete?)
             await updateDocument(TABLE_NAMES.REQUESTS, request.id, { status: RequestStatus.APPROVED });
             
-            // 4. Update Treasury (Deduct loan amount)
-            await _updateTreasuryBalance(loanAmount, 'outflow', source);
+            // 4. Update Treasury (Deduct loan amount only if not Fondo Personal)
+            if (source !== 'Fondo Personal') {
+                await _updateTreasuryBalance(loanAmount, 'outflow', source);
+            }
 
             showToast(`Préstamo aprobado para ${request.fullName}.`, 'success');
         } catch (err: any) {
@@ -216,21 +219,40 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
         }
     }, [showToast]);
 
-    const handleRegisterPayment = useCallback(async (loanId: string, amount: number, date: string, notes: string, paymentMethod: 'Efectivo' | 'Banco' = 'Efectivo', isLiquidation: boolean = false) => {
+    const handleRegisterPayment = useCallback(async (loanId: string, amount: number, date: string, notes: string, paymentMethod: 'Efectivo' | 'Banco' = 'Efectivo', isLiquidation: boolean = false, manualInterest?: number) => {
         const loan = allLoans.find(l => l.id === loanId) || loans.find(l => l.id === loanId) || archivedLoans.find(l => l.id === loanId);
         if (!loan) throw new Error("Préstamo no encontrado");
 
-        const { interest: monthlyInterest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
-        
-        let payOffRegular = Math.min(amount, monthlyInterest);
-        let amountAfterRegular = amount - payOffRegular;
-        let capitalPart = Math.max(0, amountAfterRegular);
-        let remainingCapitalAfter = Math.max(0, loan.remainingCapital - capitalPart);
+        const isPersonal = isPersonalFundLoan(loan);
+        let payOffRegular = 0;
+        let capitalPart = 0;
+        let remainingCapitalAfter = loan.remainingCapital;
 
-        if (isLiquidation) {
-            capitalPart = loan.remainingCapital;
-            payOffRegular = Math.max(0, amount - capitalPart);
-            remainingCapitalAfter = 0;
+        if (isPersonal) {
+            // Fondo Personal: 0% automatic interest. Only deduct interest if explicitly entered manually.
+            const manualInt = manualInterest !== undefined && !isNaN(manualInterest) ? Math.max(0, manualInterest) : 0;
+            if (isLiquidation) {
+                capitalPart = loan.remainingCapital;
+                payOffRegular = manualInterest !== undefined ? Math.max(0, Math.min(amount - capitalPart, manualInt)) : Math.max(0, amount - capitalPart);
+                remainingCapitalAfter = 0;
+            } else {
+                payOffRegular = Math.min(amount, manualInt);
+                capitalPart = Math.max(0, amount - payOffRegular);
+                remainingCapitalAfter = Math.max(0, loan.remainingCapital - capitalPart);
+            }
+        } else {
+            const { interest: monthlyInterest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
+            
+            payOffRegular = Math.min(amount, monthlyInterest);
+            let amountAfterRegular = amount - payOffRegular;
+            capitalPart = Math.max(0, amountAfterRegular);
+            remainingCapitalAfter = Math.max(0, loan.remainingCapital - capitalPart);
+
+            if (isLiquidation) {
+                capitalPart = loan.remainingCapital;
+                payOffRegular = Math.max(0, amount - capitalPart);
+                remainingCapitalAfter = 0;
+            }
         }
 
         const newPayment: PaymentRecord = {
@@ -314,7 +336,7 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
             const suggestions: { loanId: string, monthName: string, amount: number, accrualDate: string }[] = [];
 
             loans.forEach(loan => {
-                if (loan.status === LoanStatus.PAID || loan.archived) return;
+                if (loan.status === LoanStatus.PAID || loan.archived || isPersonalFundLoan(loan)) return;
 
                 const baseDate = loan.lastPaymentDate ? new Date(loan.lastPaymentDate) : new Date(loan.startDate);
                 let tempBaseDate = new Date(baseDate.getTime());
@@ -573,6 +595,113 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
         showToast('Saldo corregido exitosamente.', 'success');
     }, [loans, allLoans, archivedLoans, setLoans, setArchivedLoans, showToast]);
 
+    const handleConvertPersonalLoanPaymentsToZeroInterest = useCallback(async (loanId: string, revertTreasury: boolean = true) => {
+        const loan = allLoans.find(l => l.id === loanId) || loans.find(l => l.id === loanId) || archivedLoans.find(l => l.id === loanId);
+        if (!loan || !isPersonalFundLoan(loan)) return;
+
+        const round2 = (n: number) => Math.round(n * 100) / 100;
+        const initialCap = Number(loan.initialCapital || loan.amount) || 0;
+
+        const sortedHistory = [...(loan.paymentHistory || [])].sort((a, b) => {
+            const dateDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
+            if (dateDiff !== 0) return dateDiff;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+        });
+
+        let runningBalance = initialCap;
+        let bankToRevert = 0;
+        let cashToRevert = 0;
+
+        const updatedHistory = sortedHistory.map((p) => {
+            const amt = Number(p.amount) || 0;
+            const oldInterest = Number(p.interestPaid) || 0;
+            const oldPayOff = Number(p.payOffRegular ?? oldInterest) || 0;
+
+            if (amt <= 0) {
+                // Keep manual balance corrections / condonations intact
+                const capDelta = Number(p.capitalPaid) || 0;
+                runningBalance = Math.max(0, round2(runningBalance - capDelta));
+                return {
+                    ...p,
+                    interestPaid: 0,
+                    payOffRegular: 0,
+                    remainingCapitalAfter: runningBalance < 0.005 ? 0 : runningBalance,
+                };
+            }
+
+            if (oldPayOff > 0) {
+                if (p.paymentMethod === 'Banco') {
+                    bankToRevert += oldPayOff;
+                } else {
+                    cashToRevert += oldPayOff;
+                }
+            }
+
+            runningBalance = Math.max(0, round2(runningBalance - amt));
+            return {
+                ...p,
+                interestPaid: 0,
+                payOffRegular: 0,
+                capitalPaid: amt,
+                remainingCapitalAfter: runningBalance < 0.005 ? 0 : runningBalance,
+            };
+        });
+
+        const totalCapitalPaid = round2(updatedHistory.reduce((acc, p) => acc + (Number(p.capitalPaid) || 0), 0));
+        const rawRemaining = round2(Math.max(0, initialCap - totalCapitalPaid));
+        const newRemainingCapital = rawRemaining < 0.005 ? 0 : rawRemaining;
+        const newStatus = newRemainingCapital <= 0 ? LoanStatus.PAID : LoanStatus.PENDING;
+
+        const updatePayload: Partial<Loan> = {
+            paymentHistory: updatedHistory,
+            totalCapitalPaid,
+            totalInterestPaid: 0,
+            remainingCapital: newRemainingCapital,
+            interestRate: 0,
+            status: newStatus,
+            paymentsMade: updatedHistory.length,
+        };
+
+        if (newRemainingCapital <= 0) {
+            updatePayload.pendingInterest = 0;
+            updatePayload.archived = false;
+        }
+
+        const fullUpdatedLoan: Loan = { ...loan, ...updatePayload };
+        if (newStatus === LoanStatus.PAID) {
+            setLoans(prev => prev.filter(l => l.id !== loanId));
+            setArchivedLoans(prev => {
+                const map = new Map<string, Loan>();
+                map.set(loanId, fullUpdatedLoan);
+                prev.forEach(l => { if (l.id !== loanId) map.set(l.id, l); });
+                return Array.from(map.values());
+            });
+        } else {
+            setLoans(prev => prev.map(l => l.id === loanId ? fullUpdatedLoan : l));
+            setArchivedLoans(prev => prev.map(l => l.id === loanId ? fullUpdatedLoan : l));
+        }
+
+        await updateDocument(TABLE_NAMES.LOANS, loanId, updatePayload);
+
+        if (revertTreasury) {
+            const roundedBank = round2(bankToRevert);
+            const roundedCash = round2(cashToRevert);
+            if (roundedBank > 0.001) {
+                await _updateTreasuryBalance(roundedBank, 'outflow', 'Banco');
+            }
+            if (roundedCash > 0.001) {
+                await _updateTreasuryBalance(roundedCash, 'outflow', 'Efectivo');
+            }
+        }
+
+        showToast(
+            newRemainingCapital <= 0
+                ? 'Pagos convertidos a 0% interés. Préstamo saldado y listo para añadir interés manual cuando quieras.'
+                : 'Pagos convertidos a 0% interés y saldos recalculados correctamente.',
+            'success'
+        );
+    }, [loans, allLoans, archivedLoans, setLoans, setArchivedLoans, showToast, _updateTreasuryBalance]);
+
     const handleAddClientAndLoan = useCallback(async (clientData: NewClientData, loanData: NewLoanData & { source?: 'Banco' | 'Efectivo' | 'Fondo Personal' }) => {
         // 1. Client
         const newClient = await addDocument(TABLE_NAMES.CLIENTS, {
@@ -581,9 +710,11 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
         });
 
         // 2. Loan
-        const annualRate = loanData.interestRate ?? DEFAULT_ANNUAL_INTEREST_RATE;
-        const { monthlyPayment, totalRepayment } = calculateLoanParameters(loanData.amount, loanData.term, annualRate);
         const source = loanData.source || 'Efectivo';
+        const annualRate = source === 'Fondo Personal'
+            ? (loanData.interestRate ?? 0)
+            : (loanData.interestRate ?? DEFAULT_ANNUAL_INTEREST_RATE);
+        const { monthlyPayment, totalRepayment } = calculateLoanParameters(loanData.amount, loanData.term, annualRate);
 
         await addDocument(TABLE_NAMES.LOANS, {
             clientId: newClient.id,
@@ -1254,6 +1385,7 @@ export const useAppData = (showToast: (msg: string, type: 'success' | 'error' | 
         handleUpdatePayment,
         handleDeletePayment,
         handleBalanceCorrection,
+        handleConvertPersonalLoanPaymentsToZeroInterest,
         handleAddClientAndLoan,
         handleAddLoan,
         handleReunifyLoans,

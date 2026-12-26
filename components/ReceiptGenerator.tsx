@@ -7,7 +7,7 @@ import { useAppContext } from '../contexts/AppContext';
 import { useDataContext } from '../contexts/DataContext';
 import { Loan, LoanStatus } from '../types';
 import { formatCurrency } from '../services/utils';
-import { calculateMonthlyInterest } from '../config';
+import { calculateMonthlyInterest, isPersonalFundLoan } from '../config';
 import { jsPDF } from 'jspdf';
 
 const ReceiptGenerator: React.FC = () => {
@@ -28,6 +28,7 @@ const ReceiptGenerator: React.FC = () => {
     // Manual overrides
     const [manualClientName, setManualClientName] = useState('');
     const [manualPreviousBalance, setManualPreviousBalance] = useState('');
+    const [manualInterest, setManualInterest] = useState('');
 
     // Filtrar préstamos activos
     const activeLoans = useMemo(() => {
@@ -38,7 +39,9 @@ const ReceiptGenerator: React.FC = () => {
         return activeLoans.find(l => l.id === selectedLoanId) || null;
     }, [selectedLoanId, activeLoans]);
 
-    // CÁLCULO DE INTERÉS MENSUAL FIJO
+    const isSelectedPersonalFund = isPersonalFundLoan(selectedLoan);
+
+    // CÁLCULO DE INTERÉS MENSUAL FIJO (0% automático para Fondo Personal)
     const calculations = useMemo(() => {
         const amount = parseFloat(paymentAmount);
         let currentBalance = 0;
@@ -46,8 +49,12 @@ const ReceiptGenerator: React.FC = () => {
 
         if (selectedLoan) {
             currentBalance = selectedLoan.remainingCapital;
-            const accrued = calculateMonthlyInterest(currentBalance, selectedLoan.interestRate);
-            interestDue = accrued.interest;
+            if (isSelectedPersonalFund) {
+                interestDue = Math.max(0, parseFloat(manualInterest) || 0);
+            } else {
+                const accrued = calculateMonthlyInterest(currentBalance, selectedLoan.interestRate);
+                interestDue = accrued.interest;
+            }
         } else if (selectedLoanId === 'manual') {
             currentBalance = parseFloat(manualPreviousBalance) || 0;
             interestDue = currentBalance * 0.08;
@@ -64,7 +71,7 @@ const ReceiptGenerator: React.FC = () => {
         }
 
         const interestPart = Math.min(amount, interestDue); 
-        const capitalPart = Math.max(0, amount - interestDue); 
+        const capitalPart = Math.max(0, amount - interestPart); 
         const newBalance = Math.max(0, currentBalance - capitalPart);
 
         return {
@@ -74,7 +81,7 @@ const ReceiptGenerator: React.FC = () => {
             newBalance,
             interestDue
         };
-    }, [selectedLoan, selectedLoanId, paymentAmount, manualPreviousBalance]);
+    }, [selectedLoan, selectedLoanId, paymentAmount, manualPreviousBalance, manualInterest, isSelectedPersonalFund]);
 
     const isFormValid = (selectedLoanId && selectedLoanId !== 'manual' ? true : (manualClientName && manualPreviousBalance)) && parseFloat(paymentAmount) > 0;
 
@@ -85,6 +92,7 @@ const ReceiptGenerator: React.FC = () => {
         setNotes('');
         setManualClientName('');
         setManualPreviousBalance('');
+        setManualInterest('');
         setPaymentMethod('Efectivo');
         setShowBreakdown(true);
         signaturePadRef.current?.clear();
@@ -117,18 +125,25 @@ const ReceiptGenerator: React.FC = () => {
                 : notes;
 
             if (selectedLoan) {
+                const parsedManualInterest = isSelectedPersonalFund
+                    ? Math.max(0, parseFloat(manualInterest) || 0)
+                    : undefined;
                 await handleRegisterPayment(
                     selectedLoan.id, 
                     parseFloat(paymentAmount), 
                     paymentDate, 
                     notes || "Pago generado desde Recibos",
-                    paymentMethod // Pass the selected method
+                    paymentMethod, // Pass the selected method
+                    false,
+                    parsedManualInterest
                 );
             }
 
             // Generar PDF para previsualización
             const loanMonthlyRate = selectedLoan 
-                ? ((selectedLoan.interestRate && selectedLoan.interestRate > 20) ? selectedLoan.interestRate / 12 : (selectedLoan.interestRate || 8)) 
+                ? (isSelectedPersonalFund
+                    ? 0
+                    : ((selectedLoan.interestRate !== undefined && selectedLoan.interestRate > 20) ? selectedLoan.interestRate / 12 : (selectedLoan.interestRate ?? 8)))
                 : 8;
             const nextInterest = calculations.newBalance > 0 ? (calculations.newBalance * (loanMonthlyRate / 100)) : 0;
             const liquidationTotal = calculations.newBalance > 0 ? (calculations.newBalance + nextInterest) : 0;
@@ -257,12 +272,36 @@ const ReceiptGenerator: React.FC = () => {
                     </div>
                 </div>
 
+                {isSelectedPersonalFund && (
+                    <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-3.5 animate-fade-in">
+                        <label className="block text-xs font-bold text-amber-300 uppercase mb-1">
+                            Interés Manual (€) — Opcional (Fondo Personal)
+                        </label>
+                        <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={manualInterest}
+                            onChange={(e) => setManualInterest(e.target.value)}
+                            placeholder="0.00"
+                            className="w-full sm:w-56 px-3 py-2 border border-amber-500/30 rounded-md bg-slate-800 text-white font-bold focus:ring-amber-500 focus:border-amber-500"
+                        />
+                        <p className="text-[11px] text-slate-300 mt-1.5">
+                            Déjalo vacío o en 0 para que todo el cobro se reste íntegro al capital.
+                        </p>
+                    </div>
+                )}
+
                 {(selectedLoan || (selectedLoanId === 'manual' && manualPreviousBalance)) && paymentAmount && (
                     <div className={`p-4 rounded-xl border space-y-3 animate-fade-in ${calculations.capitalPart > 0 ? 'bg-green-900/20 border-green-500/30' : 'bg-red-900/20 border-red-500/30'}`}>
                         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-2">
                             <div className="flex items-center gap-2">
                                 <Calculator size={18} className="text-primary-400" />
-                                <h3 className="font-bold text-slate-200">Distribución del Pago (8% Mensual)</h3>
+                                <h3 className="font-bold text-slate-200">
+                                    {isSelectedPersonalFund
+                                        ? 'Distribución del Pago (Fondo Personal · 0% Auto)'
+                                        : 'Distribución del Pago (8% Mensual)'}
+                                </h3>
                             </div>
                             
                             {/* Switch Mostrar/Ocultar Desglose */}
@@ -321,10 +360,12 @@ const ReceiptGenerator: React.FC = () => {
                         {calculations.newBalance > 0 && (
                             <div className="bg-indigo-950/40 border border-indigo-500/30 rounded-lg p-2.5 flex items-center justify-between text-xs">
                                 <span className="text-indigo-300 font-medium">
-                                    💡 Total para Cancelar Préstamo (Capital + 8% Interés):
+                                    {isSelectedPersonalFund
+                                        ? '💡 Capital Restante para Cancelar Préstamo (Sin interés automático):'
+                                        : '💡 Total para Cancelar Préstamo (Capital + 8% Interés):'}
                                 </span>
                                 <span className="font-bold font-mono text-white text-sm bg-indigo-900/50 px-2 py-0.5 rounded border border-indigo-500/40">
-                                    {formatCurrency(calculations.newBalance + (calculations.newBalance * 0.08))}
+                                    {formatCurrency(isSelectedPersonalFund ? calculations.newBalance : (calculations.newBalance + (calculations.newBalance * 0.08)))}
                                 </span>
                             </div>
                         )}

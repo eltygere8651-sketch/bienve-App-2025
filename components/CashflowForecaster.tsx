@@ -34,7 +34,7 @@ const CashflowForecaster: React.FC<CashflowForecasterProps> = ({ treasurySetting
                         
                         // Préstamo indefinido o por réditos
                         if (loan.term === 0) {
-                            if (monthsDiff >= 0) {
+                            if (monthsDiff >= 0 && loan.fundingSource !== 'Fondo Personal' && loan.source !== 'Fondo Personal') {
                                 // En indefinido, se asume que solo paga interés cada mes
                                 // y no se proyecta el retorno del capital en un mes específico
                                 expectedInterest += loan.monthlyPayment > 0 ? loan.monthlyPayment : (loan.remainingCapital * (loan.interestRate / 100 / 12));

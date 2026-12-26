@@ -102,7 +102,9 @@ const RequestCard: React.FC<RequestCardProps> = ({ request, forceExpand = false 
         if (amount > 0 && term > 0) {
             showConfirmModal({
                 title: 'Confirmar Aprobación',
-                message: `¿Estás seguro de que quieres aprobar un préstamo de ${formatCurrency(amount)} a ${term} meses para ${request.fullName}? La tasa de interés anual aplicada será del ${annualInterestRate}%.`,
+                message: fundingSource === 'Fondo Personal'
+                    ? `¿Estás seguro de que quieres aprobar un préstamo de ${formatCurrency(amount)} a ${term} meses para ${request.fullName} con Fondo Personal? No se aplicará interés automático (0%, solo interés manual si decides añadirlo).`
+                    : `¿Estás seguro de que quieres aprobar un préstamo de ${formatCurrency(amount)} a ${term} meses para ${request.fullName}? La tasa de interés anual aplicada será del ${annualInterestRate}%.`,
                 onConfirm: approveAction,
                 type: 'info',
             });

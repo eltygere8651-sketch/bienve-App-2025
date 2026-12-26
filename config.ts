@@ -41,6 +41,16 @@ export const calculateLoanParameters = (amount: number, term: number, annualRate
 
     // Fórmula de amortización (Cuota fija) para plazo definido
     if (term > 0) {
+        if (monthlyRateDecimal === 0) {
+            const monthlyPayment = amount / term;
+            return {
+                monthlyPayment: isFinite(monthlyPayment) ? monthlyPayment : 0,
+                totalRepayment: amount,
+                monthlyRate: 0,
+                monthlyRatePercentage: 0
+            };
+        }
+
         const monthlyPayment = (amount * monthlyRateDecimal) / (1 - Math.pow(1 + monthlyRateDecimal, -term));
         const totalRepayment = monthlyPayment * term;
 
@@ -58,6 +68,15 @@ export const calculateLoanParameters = (amount: number, term: number, annualRate
         monthlyRate: 0,
         monthlyRatePercentage: 0
     };
+};
+
+/**
+ * Indica si un préstamo proviene de un Fondo Personal.
+ * Estos préstamos no aplican interés automático por defecto (solo interés manual).
+ */
+export const isPersonalFundLoan = (loan?: { fundingSource?: string; source?: string } | null): boolean => {
+    if (!loan) return false;
+    return loan.fundingSource === 'Fondo Personal' || loan.source === 'Fondo Personal';
 };
 
 /**

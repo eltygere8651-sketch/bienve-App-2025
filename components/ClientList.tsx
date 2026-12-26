@@ -5,7 +5,7 @@ import { useDataContext } from '../contexts/DataContext';
 import { useAppContext } from '../contexts/AppContext';
 import { Users, Search, PlusCircle, Sparkles, RefreshCw, Banknote, TrendingUp, Phone, FileDown, Wallet, ArrowRight, Archive, Calendar, AlertCircle, CheckCircle2, Clock, Trash2, Activity, ShieldCheck, ShieldAlert, Layers } from 'lucide-react';
 import { formatCurrency, calculateLoanProgress, formatPhone } from '../services/utils';
-import { calculateMonthlyInterest } from '../config';
+import { calculateMonthlyInterest, isPersonalFundLoan } from '../config';
 import LoanDetailsModal from './LoanDetailsModal';
 import NewLoanModal from './NewLoanModal';
 import ReunifyDebtModal from './ReunifyDebtModal';
@@ -335,7 +335,7 @@ const ClientCard: React.FC<ClientCardProps> = React.memo(({ client, onAddLoan, o
                                                         const today = new Date();
                                                         const suggestion = {
                                                             monthName: monthlyStatus.monthName,
-                                                            amount: calculateMonthlyInterest(activeLoan.remainingCapital, activeLoan.interestRate).interest,
+                                                            amount: isPersonalFundLoan(activeLoan) ? 0 : calculateMonthlyInterest(activeLoan.remainingCapital, activeLoan.interestRate).interest,
                                                             accrualDate: today.toISOString()
                                                         };
                                                         try {

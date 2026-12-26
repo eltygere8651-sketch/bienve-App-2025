@@ -6,6 +6,7 @@ import { Calendar, Info, ArrowUp, Edit, Save, X, Loader2, FileText, CheckCircle2
 import { useDataContext } from '../contexts/DataContext';
 import { generatePaymentReceiptPdf, sharePdf, downloadPdf, sharePaymentReceipt } from '../services/pdfService';
 import { jsPDF } from 'jspdf';
+import { isPersonalFundLoan } from '../config';
 
 interface PaymentHistoryProps {
     loan: Loan;
@@ -102,7 +103,9 @@ const PaymentHistory: React.FC<PaymentHistoryProps> = ({ loan }) => {
         try {
             const previousBalance = record.remainingCapitalAfter + record.capitalPaid;
             const paymentType = record.paymentMethod ? `Pago de Cuota (${record.paymentMethod})` : 'Pago de Cuota';
-            const loanMonthlyRate = (loan.interestRate && loan.interestRate > 20) ? loan.interestRate / 12 : (loan.interestRate || 8);
+            const loanMonthlyRate = isPersonalFundLoan(loan)
+                ? 0
+                : ((loan.interestRate !== undefined && loan.interestRate > 20) ? loan.interestRate / 12 : (loan.interestRate ?? 8));
             const nextInterest = record.remainingCapitalAfter > 0 ? (record.remainingCapitalAfter * (loanMonthlyRate / 100)) : 0;
             const liquidationTotal = record.remainingCapitalAfter > 0 ? (record.remainingCapitalAfter + nextInterest) : 0;
             

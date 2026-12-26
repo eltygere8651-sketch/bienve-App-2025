@@ -665,7 +665,7 @@ export const generatePaymentReceiptPdf = (data: ReceiptData, signatureImage?: st
     doc.line(15, 44, 195, 44);
 
     // --- 3. DETAILS TABLE & LIQUIDATION VALUES ---
-    const monthlyRate = data.interestRate 
+    const monthlyRate = data.interestRate !== undefined
         ? (data.interestRate > 20 ? data.interestRate / 12 : data.interestRate) 
         : 8;
     const nextInterest = data.nextPeriodInterest !== undefined 
@@ -686,7 +686,9 @@ export const generatePaymentReceiptPdf = (data: ReceiptData, signatureImage?: st
 
     if (data.newBalance > 0) {
         tableBody.push(['CAPITAL PENDIENTE', formatCurrency(data.newBalance)]);
-        tableBody.push([`INTERÉS PRÓX. PERÍODO (${monthlyRate}%)`, formatCurrency(nextInterest)]);
+        if (monthlyRate > 0 || nextInterest > 0) {
+            tableBody.push([`INTERÉS PRÓX. PERÍODO (${monthlyRate}%)`, formatCurrency(nextInterest)]);
+        }
         tableBody.push(['TOTAL PARA LIQUIDACIÓN', formatCurrency(liquidationTotal)]);
     } else {
         tableBody.push(['CAPITAL PENDIENTE', '0,00 €']);

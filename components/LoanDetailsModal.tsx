@@ -38,7 +38,7 @@ import PaymentHistory from "./PaymentHistory";
 import { useDataContext } from "../contexts/DataContext";
 import { useAppContext } from "../contexts/AppContext";
 import { InputField, MoneyInput } from "./FormFields";
-import { calculateMonthlyInterest } from "../config";
+import { calculateMonthlyInterest, isPersonalFundLoan } from "../config";
 import { generateLoanHistoryPDF } from "../services/pdfService";
 
 interface LoanDetailsModalProps {
@@ -118,6 +118,7 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     handleDeleteLoan,
     handleRegisterPayment,
     handleBalanceCorrection,
+    handleConvertPersonalLoanPaymentsToZeroInterest,
     handleToggleOverdueStatus,
     suggestedOverdues,
     handleConfirmOverdue,
@@ -138,6 +139,8 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     if (!loan?.clientId) return propClient;
     return clients.find((c) => c.id === loan.clientId) || propClient;
   }, [clients, loan?.clientId, propClient]);
+
+  const isPersonalFund = isPersonalFundLoan(loan);
 
   const [activeTab, setActiveTab] = useState<
     "details" | "payment" | "history" | "edit" | "security"
@@ -162,9 +165,9 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
   }, [loan?.overdueHistory]);
 
   const currentMonthInterest = useMemo(() => {
-    if (!loan?.remainingCapital) return 0;
+    if (!loan?.remainingCapital || isPersonalFund) return 0;
     return calculateMonthlyInterest(loan.remainingCapital, loan.interestRate).interest;
-  }, [loan?.remainingCapital, loan?.interestRate]);
+  }, [loan?.remainingCapital, loan?.interestRate, isPersonalFund]);
 
   const totalLiquidationAmount = useMemo(() => {
     if (!loan || loan.remainingCapital <= 0) return 0;
@@ -219,6 +222,52 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
   );
   const [showInterestCovered, setShowInterestCovered] = useState(false);
 
+  // Manual Interest State (for Fondo Personal loans)
+  const [manualInterestAmount, setManualInterestAmount] = useState("");
+  const [showManualInterestForm, setShowManualInterestForm] = useState(false);
+  const [standaloneInterestAmount, setStandaloneInterestAmount] = useState("");
+  const [standaloneInterestDate, setStandaloneInterestDate] = useState(
+    new Date().toISOString().split("T")[0],
+  );
+  const [standaloneInterestMethod, setStandaloneInterestMethod] = useState<
+    "Efectivo" | "Banco"
+  >("Efectivo");
+  const [standaloneInterestNotes, setStandaloneInterestNotes] = useState("");
+  const [showConvertZeroInterestPanel, setShowConvertZeroInterestPanel] = useState(false);
+  const [revertTreasuryOnConvert, setRevertTreasuryOnConvert] = useState(true);
+
+  const personalLoanInterestSummary = useMemo(() => {
+    if (!loan || !isPersonalFund) {
+      return { totalInterest: 0, bankInterest: 0, cashInterest: 0, hasInterest: false };
+    }
+    let totalInterest = 0;
+    let bankInterest = 0;
+    let cashInterest = 0;
+    (loan.paymentHistory || []).forEach((p) => {
+      const interestVal = Number(p.interestPaid) || 0;
+      const payoffVal = Number(p.payOffRegular ?? interestVal) || 0;
+      if (interestVal > 0) {
+        totalInterest += interestVal;
+      }
+      if (payoffVal > 0) {
+        if (p.paymentMethod === "Banco") bankInterest += payoffVal;
+        else cashInterest += payoffVal;
+      }
+    });
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const hasAutoInterestSource =
+      (Number(loan.interestRate) || 0) > 0 ||
+      (loan.paymentHistory || []).some(
+        (p) => (Number(p.interestPaid) || 0) > 0 && (Number(p.capitalPaid) || 0) > 0
+      );
+    return {
+      totalInterest: round2(totalInterest),
+      bankInterest: round2(bankInterest),
+      cashInterest: round2(cashInterest),
+      hasInterest: totalInterest > 0.005 && hasAutoInterestSource,
+    };
+  }, [loan, isPersonalFund]);
+
   useEffect(() => {
     if (loan && client) {
       setLoanFormData({
@@ -244,6 +293,12 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
       setActiveTab(initialTab);
       setPaymentAmount("");
       setPaymentNotes("");
+      setManualInterestAmount("");
+      setShowManualInterestForm(false);
+      setStandaloneInterestAmount("");
+      setStandaloneInterestNotes("");
+      setShowConvertZeroInterestPanel(false);
+      setRevertTreasuryOnConvert(true);
       setPaymentMethod("Efectivo");
       setShowCorrectionInput(false);
     }
@@ -253,6 +308,21 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     if (!loan || !paymentAmount) return null;
     const amount = parseFloat(paymentAmount);
     if (isNaN(amount) || amount <= 0) return null;
+
+    if (isPersonalFund) {
+      const manualInt = Math.max(0, parseFloat(manualInterestAmount) || 0);
+      const payOffRegular = Math.min(amount, manualInt);
+      const capitalPart = Math.max(0, amount - payOffRegular);
+      const newBalance = Math.max(0, loan.remainingCapital - capitalPart);
+
+      return {
+        interestPart: payOffRegular,
+        regularInterestPaid: payOffRegular,
+        capitalPart,
+        newBalance,
+        pendingInterestPaid: 0,
+      };
+    }
 
     const monthlyInterest = calculateMonthlyInterest(
       loan.remainingCapital,
@@ -278,13 +348,13 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
       newBalance,
       pendingInterestPaid: payOffPending,
     };
-  }, [loan, paymentAmount]);
+  }, [loan, paymentAmount, isPersonalFund, manualInterestAmount]);
 
   const interestDueDisplay = useMemo(() => {
-    if (!loan) return 0;
+    if (!loan || isPersonalFund) return 0;
     return calculateMonthlyInterest(loan.remainingCapital, loan.interestRate)
       .interest;
-  }, [loan]);
+  }, [loan, isPersonalFund]);
 
   const pendingInterestDisplay = loan?.pendingInterest || 0;
 
@@ -420,16 +490,23 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     setIsSubmitting(true);
     try {
       const parsedAmount = parseFloat(paymentAmount);
-      const isLiquidation = parsedAmount >= totalLiquidationAmount - 0.01;
+      const effectiveManualInterest = isPersonalFund
+        ? Math.max(0, parseFloat(manualInterestAmount) || 0)
+        : undefined;
+      const isLiquidation = isPersonalFund
+        ? parsedAmount >= loan.remainingCapital + (effectiveManualInterest || 0) - 0.01
+        : parsedAmount >= totalLiquidationAmount - 0.01;
       await handleRegisterPayment(
         loan.id,
         parsedAmount,
         paymentDate,
         paymentNotes,
         paymentMethod,
-        isLiquidation
+        isLiquidation,
+        effectiveManualInterest
       );
       setPaymentAmount("");
+      setManualInterestAmount("");
       setPaymentNotes("");
       setPaymentMethod("Efectivo");
       
@@ -467,6 +544,56 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     } catch (e: any) {
       console.error("Error al registrar pago:", e);
       showToast(e.message || "Error al procesar el pago", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStandaloneInterestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(standaloneInterestAmount);
+    if (!loan || isNaN(amt) || amt <= 0) {
+      showToast("Introduce un monto de interés válido.", "error");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await handleRegisterPayment(
+        loan.id,
+        amt,
+        standaloneInterestDate,
+        standaloneInterestNotes.trim() || "Interés manual registrado",
+        standaloneInterestMethod,
+        false,
+        amt
+      );
+      setStandaloneInterestAmount("");
+      setStandaloneInterestNotes("");
+      setShowManualInterestForm(false);
+      showToast(
+        "Interés manual registrado correctamente (el capital pendiente no cambió).",
+        "success"
+      );
+    } catch (err: any) {
+      console.error("Error al registrar interés manual:", err);
+      showToast(err.message || "Error al registrar interés manual", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmConvertToZeroInterest = async () => {
+    if (!loan || !isPersonalFund) return;
+    setIsSubmitting(true);
+    try {
+      await handleConvertPersonalLoanPaymentsToZeroInterest(
+        loan.id,
+        revertTreasuryOnConvert
+      );
+      setShowConvertZeroInterestPanel(false);
+    } catch (err: any) {
+      console.error("Error al convertir pagos a 0% interés:", err);
+      showToast(err.message || "Error al convertir pagos", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -512,7 +639,10 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
       setPaymentAmount(targetAmount.toFixed(2));
     }
     if (type === "full") {
-      setPaymentAmount(totalLiquidationAmount.toFixed(2));
+      const manualExtra = isPersonalFund
+        ? Math.max(0, parseFloat(manualInterestAmount) || 0)
+        : 0;
+      setPaymentAmount((totalLiquidationAmount + manualExtra).toFixed(2));
     }
   };
 
@@ -532,7 +662,9 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
     const firstName = client.name.split(" ")[0];
 
     if (type === "reminder_normal") {
-      const { interest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
+      const { interest } = isPersonalFund
+        ? { interest: 0 }
+        : calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
       const currentMonthName = new Intl.DateTimeFormat("es-ES", { month: "long" }).format(new Date());
       const capitalizedMonth = currentMonthName.charAt(0).toUpperCase() + currentMonthName.slice(1);
       const baseTotal = interest + (loan.pendingInterest || 0);
@@ -541,13 +673,22 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
       msg += `Te comparto el detalle de pago correspondiente al mes de *${capitalizedMonth}*:\n\n`;
       msg += `📊 *Resumen del Préstamo:*\n`;
       msg += `• *Capital Pendiente:* ${formatCurrency(loan.remainingCapital)}\n`;
-      if (loan.pendingInterest && loan.pendingInterest > 0) {
-        msg += `• *Intereses Acumulados:* ${formatCurrency(baseTotal)} _(Mes actual: ${formatCurrency(interest)} + Anterior pendiente: ${formatCurrency(loan.pendingInterest)})_\n`;
+      if (isPersonalFund) {
+        if (loan.pendingInterest && loan.pendingInterest > 0) {
+          msg += `• *Intereses Acumulados:* ${formatCurrency(loan.pendingInterest)}\n`;
+        }
+        msg += `• *Total para Liquidar Préstamo:* ${formatCurrency(totalLiquidationAmount)}\n\n`;
       } else {
-        msg += `• *Interés a Abonar (8%):* ${formatCurrency(interest)}\n`;
+        if (loan.pendingInterest && loan.pendingInterest > 0) {
+          msg += `• *Intereses Acumulados:* ${formatCurrency(baseTotal)} _(Mes actual: ${formatCurrency(interest)} + Anterior pendiente: ${formatCurrency(loan.pendingInterest)})_\n`;
+        } else {
+          msg += `• *Interés a Abonar (8%):* ${formatCurrency(interest)}\n`;
+        }
+        msg += `• *Total para Liquidar Préstamo:* ${formatCurrency(totalLiquidationAmount)} _(Capital + Interés del período)_\n\n`;
       }
-      msg += `• *Total para Liquidar Préstamo:* ${formatCurrency(totalLiquidationAmount)} _(Capital + Interés del período)_\n\n`;
-      msg += `⚠️ *Importante:* Recuerda mantener al día tus intereses y, en lo posible, abonar al capital. Todo pago adicional reduce directamente tu deuda y baja tus futuros intereses.\n\n`;
+      msg += isPersonalFund
+        ? `⚠️ *Importante:* Todo abono que realices reduce directamente tu capital pendiente.\n\n`
+        : `⚠️ *Importante:* Recuerda mantener al día tus intereses y, en lo posible, abonar al capital. Todo pago adicional reduce directamente tu deuda y baja tus futuros intereses.\n\n`;
       msg += `Agradezco tu puntualidad de siempre.`;
       return msg;
     }
@@ -778,9 +919,14 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                       <p className="text-lg font-bold text-white mt-1">
                         {formatCurrency(loan.initialCapital)}
                       </p>
-                      {loan.source && (
+                      {(loan.source || loan.fundingSource) && (
                         <p className="text-[10px] text-slate-500 font-bold uppercase mt-1">
-                          Origen: {loan.source}
+                          Origen: {loan.source || loan.fundingSource}
+                          {isPersonalFund && (
+                            <span className="block text-amber-400/90 normal-case font-semibold mt-0.5">
+                              Sin interés automático
+                            </span>
+                          )}
                         </p>
                       )}
                     </div>
@@ -819,6 +965,15 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                       <p className="text-lg font-bold text-green-400 mt-1">
                         {formatCurrency(loan.totalInterestPaid)}
                       </p>
+                      {isPersonalFund && (
+                        <button
+                          type="button"
+                          onClick={() => setShowManualInterestForm((prev) => !prev)}
+                          className="mt-2 w-full text-[10px] font-bold uppercase px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer"
+                        >
+                          {showManualInterestForm ? "Cerrar" : "+ Añadir Interés"}
+                        </button>
+                      )}
                     </div>
                     <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
                       <p className="text-xs text-slate-400 uppercase">Plazo</p>
@@ -831,6 +986,173 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                     </div>
                   </div>
 
+                  {isPersonalFund && showManualInterestForm && (
+                    <form
+                      onSubmit={handleStandaloneInterestSubmit}
+                      className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 space-y-4 animate-fade-in"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                            <Percent size={16} /> Registrar Interés Manual (Fondo Personal)
+                          </h4>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Se suma únicamente a intereses generados y tesorería; el capital pendiente ({formatCurrency(loan.remainingCapital)}) no cambia.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowManualInterestForm(false)}
+                          className="text-slate-400 hover:text-white p-1"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <InputField
+                          label="Monto de Interés (€)"
+                          name="standaloneInterestAmount"
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          placeholder="Ej: 50.00"
+                          value={standaloneInterestAmount}
+                          onChange={(e) => setStandaloneInterestAmount(e.target.value)}
+                          required
+                        />
+                        <InputField
+                          label="Fecha"
+                          name="standaloneInterestDate"
+                          type="date"
+                          value={standaloneInterestDate}
+                          onChange={(e) => setStandaloneInterestDate(e.target.value)}
+                          required
+                        />
+                        <div>
+                          <label className="block text-sm font-medium text-slate-300 mb-1">
+                            Método
+                          </label>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setStandaloneInterestMethod("Efectivo")}
+                              className={`flex-1 py-2 px-2 rounded-md text-xs font-bold border ${standaloneInterestMethod === "Efectivo" ? "bg-emerald-600/20 text-emerald-400 border-emerald-500/50" : "bg-slate-700 text-slate-400 border-slate-600"}`}
+                            >
+                              Efectivo
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStandaloneInterestMethod("Banco")}
+                              className={`flex-1 py-2 px-2 rounded-md text-xs font-bold border ${standaloneInterestMethod === "Banco" ? "bg-blue-600/20 text-blue-400 border-blue-500/50" : "bg-slate-700 text-slate-400 border-slate-600"}`}
+                            >
+                              Banco
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <InputField
+                        label="Notas (Opcional)"
+                        name="standaloneInterestNotes"
+                        type="text"
+                        placeholder="Ej: Interés acordado de este mes..."
+                        value={standaloneInterestNotes}
+                        onChange={(e) => setStandaloneInterestNotes(e.target.value)}
+                      />
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowManualInterestForm(false)}
+                          className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSubmitting || !standaloneInterestAmount}
+                          className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                          Guardar Interés
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isPersonalFund && personalLoanInterestSummary.hasInterest && (
+                    <div className="bg-slate-800/90 border border-amber-500/35 rounded-xl p-4 space-y-3 animate-fade-in">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className="p-2 rounded-lg bg-amber-500/15 text-amber-300 shrink-0 mt-0.5">
+                            <RotateCcw size={16} />
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-amber-200">
+                              Interés previo detectado ({formatCurrency(personalLoanInterestSummary.totalInterest)})
+                            </h4>
+                            <p className="text-[11px] text-slate-300 mt-0.5">
+                              Si este importe se calculó antes del modo 0% automático, puedes convertir todos los pagos anteriores a <strong>100% capital</strong> (0,00 € de interés) y añadir tu interés manual después.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowConvertZeroInterestPanel((prev) => !prev)}
+                          className="shrink-0 px-3.5 py-2 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border border-amber-500/40 text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          {showConvertZeroInterestPanel ? "Cerrar" : "Pasar pagos a 0% interés"}
+                        </button>
+                      </div>
+
+                      {showConvertZeroInterestPanel && (
+                        <div className="pt-3 border-t border-slate-700/80 space-y-3">
+                          <label className="flex items-start gap-2.5 text-xs text-slate-200 bg-slate-900/60 border border-slate-700 rounded-lg p-3 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={revertTreasuryOnConvert}
+                              onChange={(e) => setRevertTreasuryOnConvert(e.target.checked)}
+                              className="mt-0.5 accent-amber-500"
+                            />
+                            <span>
+                              También descontar <strong>{formatCurrency(personalLoanInterestSummary.bankInterest + personalLoanInterestSummary.cashInterest)}</strong> de tu disponible en tesorería
+                              {(personalLoanInterestSummary.bankInterest > 0 || personalLoanInterestSummary.cashInterest > 0) && (
+                                <span className="block text-[11px] text-slate-400 mt-0.5">
+                                  {personalLoanInterestSummary.bankInterest > 0 ? `Banco: -${formatCurrency(personalLoanInterestSummary.bankInterest)}` : ""}
+                                  {personalLoanInterestSummary.bankInterest > 0 && personalLoanInterestSummary.cashInterest > 0 ? " · " : ""}
+                                  {personalLoanInterestSummary.cashInterest > 0 ? `Efectivo: -${formatCurrency(personalLoanInterestSummary.cashInterest)}` : ""}
+                                </span>
+                              )}
+                              <span className="block text-[10px] text-slate-400 mt-0.5">
+                                Desmárcalo si prefieres dejar tu saldo actual de Banco/Efectivo tal como está.
+                              </span>
+                            </span>
+                          </label>
+
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowConvertZeroInterestPanel(false)}
+                              className="px-3.5 py-2 text-xs font-bold text-slate-400 hover:text-white"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmitting}
+                              onClick={handleConfirmConvertToZeroInterest}
+                              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                              Confirmar conversión a 0%
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Liquidación Total Card */}
                   <div className="bg-gradient-to-r from-indigo-900/40 to-slate-800 border border-indigo-500/30 rounded-xl p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                     <div>
@@ -838,7 +1160,9 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                         <Check size={20} /> Liquidación Total
                       </h4>
                       <p className="text-sm text-slate-400 mt-1">
-                        Monto total para cancelar la deuda completa: Capital ({formatCurrency(loan.remainingCapital)}) + Interés del período ({formatCurrency(currentMonthInterest)}){totalOverdueInterest > 0 || (loan.pendingInterest || 0) > 0 ? ` + Mora (${formatCurrency(totalOverdueInterest + (loan.pendingInterest || 0))})` : ''}.
+                        {isPersonalFund
+                          ? `Monto total para cancelar la deuda completa: Capital (${formatCurrency(loan.remainingCapital)})${totalOverdueInterest > 0 || (loan.pendingInterest || 0) > 0 ? ` + Mora (${formatCurrency(totalOverdueInterest + (loan.pendingInterest || 0))})` : ''} (Sin interés automático).`
+                          : `Monto total para cancelar la deuda completa: Capital (${formatCurrency(loan.remainingCapital)}) + Interés del período (${formatCurrency(currentMonthInterest)})${totalOverdueInterest > 0 || (loan.pendingInterest || 0) > 0 ? ` + Mora (${formatCurrency(totalOverdueInterest + (loan.pendingInterest || 0))})` : ''}.`}
                       </p>
                     </div>
                     <div className="text-left sm:text-right w-full sm:w-auto bg-slate-900/50 sm:bg-transparent p-3 sm:p-0 rounded-lg border border-slate-700/50 sm:border-none">
@@ -935,8 +1259,12 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                                 setManualOverdueYear(today.getFullYear());
                                 
                                 if (loan) {
-                                  const { interest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
-                                  setManualOverdueAmount(interest.toFixed(2));
+                                  if (isPersonalFund) {
+                                    setManualOverdueAmount("");
+                                  } else {
+                                    const { interest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
+                                    setManualOverdueAmount(interest.toFixed(2));
+                                  }
                                 }
                               }
                               setShowManualOverdue(!showManualOverdue);
@@ -1091,7 +1419,7 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                         // Hide current month block if the loan start date is completely in the future
                         const isLoanInFuture = loanStartDate.getTime() > now.getTime();
 
-                        if (!hasPaidThisMonth && !alreadyInHistory && !isLoanInFuture) {
+                        if (!isPersonalFund && !hasPaidThisMonth && !alreadyInHistory && !isLoanInFuture) {
                           const { interest } = calculateMonthlyInterest(loan.remainingCapital, loan.interestRate);
                           return (
                             <div className="mb-6 p-4 bg-slate-800/80 border border-slate-700/50 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -1331,24 +1659,30 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                       Cobro
                     </h3>
 
-                    <div className="flex gap-2 mb-6">
-                      <button
-                        type="button"
-                        onClick={() => setQuickAmount("interest")}
-                        className="flex-1 py-3 px-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-[10px] sm:text-xs font-bold text-slate-300 transition-colors border border-slate-600"
-                      >
-                        Cuota Interés ({formatCurrency(
-                          (pendingInterestDisplay + totalOverdueInterest) > 0 
-                            ? (pendingInterestDisplay + totalOverdueInterest) 
-                            : currentMonthInterest
-                        )})
-                      </button>
+                    <div className="flex gap-2 mb-6 items-stretch">
+                      {isPersonalFund ? (
+                        <div className="flex-1 py-3 px-3 bg-amber-500/10 rounded-lg text-[10px] sm:text-xs font-bold text-amber-300 border border-amber-500/30 flex items-center justify-center text-center">
+                          Fondo Personal · 0% interés automático
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setQuickAmount("interest")}
+                          className="flex-1 py-3 px-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-[10px] sm:text-xs font-bold text-slate-300 transition-colors border border-slate-600"
+                        >
+                          Cuota Interés ({formatCurrency(
+                            (pendingInterestDisplay + totalOverdueInterest) > 0 
+                              ? (pendingInterestDisplay + totalOverdueInterest) 
+                              : currentMonthInterest
+                          )})
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setQuickAmount("full")}
                         className="flex-1 py-3 px-2 bg-indigo-600/30 hover:bg-indigo-600/40 text-indigo-300 rounded-lg text-[10px] sm:text-xs font-bold transition-colors border border-indigo-500/40"
                       >
-                        Liquidar Total ({formatCurrency(totalLiquidationAmount)})
+                        Liquidar Total ({formatCurrency(totalLiquidationAmount + (isPersonalFund ? (Math.max(0, parseFloat(manualInterestAmount) || 0)) : 0))})
                       </button>
                     </div>
 
@@ -1359,6 +1693,26 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                         onChange={setPaymentAmount}
                         autoFocus
                       />
+
+                      {isPersonalFund && (
+                        <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-3 space-y-1.5">
+                          <label className="block text-xs font-bold text-amber-300 uppercase tracking-wider">
+                            Interés Manual (€) — Opcional
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="0.00"
+                            value={manualInterestAmount}
+                            onChange={(e) => setManualInterestAmount(e.target.value)}
+                            className="w-full px-3 py-2 border border-amber-500/30 rounded-lg bg-slate-800 text-white font-bold font-mono focus:ring-2 focus:ring-amber-500 outline-none"
+                          />
+                          <p className="text-[11px] text-slate-300">
+                            Déjalo vacío o en 0 para que todo el cobro se reste íntegro al capital.
+                          </p>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-4">
                         <div>
@@ -1397,25 +1751,41 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                         </p>
                         <p className="text-lg font-bold text-white font-mono">
                           {formatCurrency(
-                            paymentPreview?.newBalance || loan.remainingCapital,
+                            paymentPreview?.newBalance ?? loan.remainingCapital,
                           )}
                         </p>
                       </div>
 
                       {paymentPreview && (
                         <div className="text-xs space-y-1 px-2">
-                          {paymentPreview.regularInterestPaid > 0 && (
-                            <div className="flex justify-between text-amber-400 font-bold bg-amber-400/5 px-2 py-1 rounded">
-                              <span>
-                                Cobro Interés Mensual ({loan.interestRate}%):
-                              </span>
-                              <span className="font-mono">
-                                -
-                                {formatCurrency(
-                                  paymentPreview.regularInterestPaid,
-                                )}
-                              </span>
-                            </div>
+                          {isPersonalFund ? (
+                            paymentPreview.regularInterestPaid > 0 ? (
+                              <div className="flex justify-between text-amber-400 font-bold bg-amber-400/5 px-2 py-1 rounded">
+                                <span>Interés Manual:</span>
+                                <span className="font-mono">
+                                  -{formatCurrency(paymentPreview.regularInterestPaid)}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex justify-between text-emerald-400/90 bg-emerald-500/5 px-2 py-1 rounded">
+                                <span>Interés Automático (Fondo Personal):</span>
+                                <span className="font-mono">0,00 €</span>
+                              </div>
+                            )
+                          ) : (
+                            paymentPreview.regularInterestPaid > 0 && (
+                              <div className="flex justify-between text-amber-400 font-bold bg-amber-400/5 px-2 py-1 rounded">
+                                <span>
+                                  Cobro Interés Mensual ({loan.interestRate}%):
+                                </span>
+                                <span className="font-mono">
+                                  -
+                                  {formatCurrency(
+                                    paymentPreview.regularInterestPaid,
+                                  )}
+                                </span>
+                              </div>
+                            )
                           )}
                           <div className="flex justify-between text-slate-400">
                             <span>Aplica a Capital:</span>
@@ -1805,6 +2175,11 @@ const LoanDetailsModal: React.FC<LoanDetailsModalProps> = ({
                             step="0.01"
                           />
                         </div>
+                        {isPersonalFund && (
+                          <p className="sm:col-span-2 text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
+                            Este préstamo es de <strong>Fondo Personal</strong>: el sistema aplica <strong>0% de interés automático</strong> por defecto. Puedes registrar interés manualmente cuando lo desees desde las pestañas <strong>Gestión</strong> o <strong>Cobrar</strong>.
+                          </p>
+                        )}
                         <InputField
                           label="Plazo (Meses)"
                           name="term"

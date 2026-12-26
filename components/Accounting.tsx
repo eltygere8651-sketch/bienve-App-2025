@@ -1553,8 +1553,8 @@ const Accounting: React.FC = () => {
                         if (loan.status === 'Vencido') {
                             overdueAmount += (Number(loan.remainingCapital) || 0);
                         }
+                        forecastedMonthlyIncome += (Number(loan.remainingCapital) || 0) * 0.08;
                     }
-                    forecastedMonthlyIncome += (Number(loan.remainingCapital) || 0) * 0.08;
                     totalOverdueInterest += (Number(loan.pendingInterest) || 0);
                 }
             }

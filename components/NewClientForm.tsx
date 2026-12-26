@@ -289,7 +289,7 @@ const NewClientForm: React.FC = () => {
                                 <h2 className="text-lg font-bold text-slate-200">Configurar Préstamo</h2>
                              </div>
                              <div className="text-xs text-slate-500 bg-slate-900 px-2 py-1 rounded">
-                                 Tasa Fija: 8% Mensual
+                                 {fundingSource === 'Fondo Personal' ? '0% Automático (Manual)' : 'Tasa Fija: 8% Mensual'}
                              </div>
                         </div>
 
@@ -323,26 +323,40 @@ const NewClientForm: React.FC = () => {
                                     <div className="flex gap-2">
                                         <button
                                             type="button"
-                                            onClick={() => setFundingSource('Efectivo')}
+                                            onClick={() => {
+                                                setFundingSource('Efectivo');
+                                                setLoanData(prev => ({ ...prev, monthlyInterestRate: prev.monthlyInterestRate === '0' ? '8' : prev.monthlyInterestRate }));
+                                            }}
                                             className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Efectivo' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                                         >
                                             Efectivo
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => setFundingSource('Banco')}
+                                            onClick={() => {
+                                                setFundingSource('Banco');
+                                                setLoanData(prev => ({ ...prev, monthlyInterestRate: prev.monthlyInterestRate === '0' ? '8' : prev.monthlyInterestRate }));
+                                            }}
                                             className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Banco' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                                         >
                                             Banco
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => setFundingSource('Fondo Personal')}
+                                            onClick={() => {
+                                                setFundingSource('Fondo Personal');
+                                                setLoanData(prev => ({ ...prev, monthlyInterestRate: '0' }));
+                                            }}
                                             className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Fondo Personal' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                                         >
                                             Personal
                                         </button>
                                     </div>
+                                    {fundingSource === 'Fondo Personal' && (
+                                        <p className="text-[11px] text-amber-300/90 mt-2 bg-amber-500/10 border border-amber-500/20 rounded-md px-2.5 py-1.5">
+                                            0% automático. Podrás registrar interés manual cuando desees.
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 
@@ -366,7 +380,9 @@ const NewClientForm: React.FC = () => {
                                     </div>
                                     <div className="flex justify-between items-center text-sm">
                                         <span className="text-slate-400">Interés Aplicado</span>
-                                        <span className="font-mono text-xs bg-slate-800 px-2 py-0.5 rounded text-slate-300">8% / mes</span>
+                                        <span className="font-mono text-xs bg-slate-800 px-2 py-0.5 rounded text-slate-300">
+                                            {fundingSource === 'Fondo Personal' ? '0% (Manual)' : '8% / mes'}
+                                        </span>
                                     </div>
                                 </div>
                             </div>

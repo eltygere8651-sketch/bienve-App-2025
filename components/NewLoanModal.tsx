@@ -70,6 +70,7 @@ const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose, client }) 
                 notes: ''
             });
             setIsIndefinite(true);
+            setFundingSource('Efectivo');
         } catch (error) {
             console.error(error);
         } finally {
@@ -148,26 +149,40 @@ const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose, client }) 
                         <div className="flex gap-2">
                             <button
                                 type="button"
-                                onClick={() => setFundingSource('Efectivo')}
+                                onClick={() => {
+                                    setFundingSource('Efectivo');
+                                    if (monthlyInterestRate === '0') setMonthlyInterestRate('8');
+                                }}
                                 className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Efectivo' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                             >
                                 Efectivo
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setFundingSource('Banco')}
+                                onClick={() => {
+                                    setFundingSource('Banco');
+                                    if (monthlyInterestRate === '0') setMonthlyInterestRate('8');
+                                }}
                                 className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Banco' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                             >
                                 Banco
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setFundingSource('Fondo Personal')}
+                                onClick={() => {
+                                    setFundingSource('Fondo Personal');
+                                    setMonthlyInterestRate('0');
+                                }}
                                 className={`flex-1 py-2 px-3 rounded-lg border text-sm font-bold transition-all ${fundingSource === 'Fondo Personal' ? 'bg-primary-600 border-primary-500 text-white shadow-lg' : 'bg-slate-700/50 border-slate-600 text-slate-400 hover:bg-slate-700'}`}
                             >
                                 Personal
                             </button>
                         </div>
+                        {fundingSource === 'Fondo Personal' && (
+                            <p className="text-[11px] text-amber-300/90 mt-2 bg-amber-500/10 border border-amber-500/20 rounded-md px-2.5 py-1.5">
+                                Fondo Personal: 0% automático. Podrás registrar interés manual cuando desees.
+                            </p>
+                        )}
                     </div>
 
                     <div className="mt-4">

@@ -5,6 +5,7 @@ import { formatCurrency } from '../services/utils';
 import { generatePaymentReceiptPdf, downloadPdf } from '../services/pdfService';
 import { getDocument, getCollection, where } from '../services/firebaseService';
 import { TABLE_NAMES } from '../constants';
+import { isPersonalFundLoan } from '../config';
 
 const ClientPortal: React.FC = () => {
     const [activeClient, setActiveClient] = useState<Client | null>(null);
@@ -416,7 +417,9 @@ const ClientPortal: React.FC = () => {
                                                 onClick={() => {
                                                     if (!activeClient) return;
                                                     const prevBal = lastPayment.remainingCapitalAfter + lastPayment.capitalPaid;
-                                                    const loanMonthlyRate = (loan.interestRate && loan.interestRate > 20) ? loan.interestRate / 12 : (loan.interestRate || 8);
+                                                    const loanMonthlyRate = isPersonalFundLoan(loan)
+                                                        ? 0
+                                                        : ((loan.interestRate !== undefined && loan.interestRate > 20) ? loan.interestRate / 12 : (loan.interestRate ?? 8));
                                                     const nextInterest = lastPayment.remainingCapitalAfter > 0 ? (lastPayment.remainingCapitalAfter * (loanMonthlyRate / 100)) : 0;
                                                     const liquidationTotal = lastPayment.remainingCapitalAfter > 0 ? (lastPayment.remainingCapitalAfter + nextInterest) : 0;
                                                     
